@@ -1,0 +1,101 @@
+// ============================================
+// Maxwell Viscoelastic Model - ParaView Export
+// ============================================
+
+real E   = 70e3;
+real nu  = 0.3;
+real eta = 1e6;
+real tau = eta/E;
+
+real dt = 0.1;
+int  nt = 100;
+
+real mu     = E/(2.*(1.+nu));
+real lambda = E*nu/((1.+nu)*(1.-2.*nu));
+
+// ---- Create output directory ----
+string outdir = "C:\\Users\\akshansh11\\Downloads\\maxwell_results\\";
+system("mkdir \"C:\\Users\\akshansh11\\Downloads\\maxwell_results\"");
+
+mesh Th = square(20, 4, [10*x, y]);
+
+fespace Uh(Th, [P2, P2]);
+fespace Sh(Th, P1);
+
+Uh [ux, uy], [vx, vy];
+Sh evxx, evyy, evxy;
+Sh sigxx, sigyy, sigxy, vonmises;
+
+real sqrt2 = sqrt(2.);
+macro Eps(u1,u2) [dx(u1), dy(u2), (dy(u1)+dx(u2))/sqrt2] //
+macro Div(u1,u2) (dx(u1)+dy(u2)) //
+
+evxx = 0;  evyy = 0;  evxy = 0;
+
+real fac  = dt/(dt+tau);
+real trac = -500.;
+
+load "iovtk"
+
+cout << "========================================" << endl;
+cout << " Output directory: " << outdir            << endl;
+cout << " Total time steps: " << nt                << endl;
+cout << " dt = " << dt << "  tau = " << tau        << endl;
+cout << "========================================" << endl;
+
+for (int i = 1; i <= nt; i++) {
+    real t = i*dt;
+
+    solve Maxwell([ux,uy],[vx,vy]) =
+        int2d(Th)(
+            lambda * fac * Div(vx,vy) * Div(ux,uy)
+          + 2.*mu  * fac * (Eps(vx,vy)'*Eps(ux,uy))
+        )
+      + int2d(Th)(
+            lambda * fac * (dt/tau) * Div(vx,vy) * (evxx + evyy)
+          + 2.*mu  * fac * (dt/tau) * (Eps(vx,vy)'*[evxx, evyy, evxy])
+        )
+      - int1d(Th, 2)(trac * vy)
+      + on(4, ux=0, uy=0);
+
+    // Update viscous strains
+    evxx = (1.-fac)*evxx + fac*dx(ux);
+    evyy = (1.-fac)*evyy + fac*dy(uy);
+    evxy = (1.-fac)*evxy + fac*(dy(ux)+dx(uy))/sqrt2;
+
+    // Compute stresses
+    sigxx    = lambda*(dx(ux)+dy(uy)) + 2.*mu*dx(ux);
+    sigyy    = lambda*(dx(ux)+dy(uy)) + 2.*mu*dy(uy);
+    sigxy    = mu*(dy(ux)+dx(uy));
+    vonmises = sqrt(sigxx^2 - sigxx*sigyy + sigyy^2 + 3.*sigxy^2);
+
+    // FIXED: no nested ternary — use if/else for zero-padded filename
+    string num;
+    if (i < 10)        num = "00" + i;
+    else if (i < 100)  num = "0"  + i;
+    else               num = ""   + i;
+
+    string fname = outdir + "result_" + num + ".vtu";
+
+    int[int] order = [1, 1, 1, 1, 1];
+
+    savevtk(fname, Th,
+            ux,
+            uy,
+            sigxx,
+            sigyy,
+            vonmises,
+            dataname = "ux uy sigxx sigyy vonMises",
+            order = order);
+
+    cout << "Step " << i << "/" << nt
+         << "  t=" << t
+         << "  vonMises_max=" << vonmises[].max
+         << "  saved: result_" << num << ".vtu" << endl;
+}
+
+cout << "========================================" << endl;
+cout << " Simulation complete!"                    << endl;
+cout << " Open ParaView and load:"                 << endl;
+cout << " " << outdir << "result_001.vtu"          << endl;
+cout << "========================================" << endl;
